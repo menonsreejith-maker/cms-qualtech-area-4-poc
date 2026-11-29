@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Hospital Quality Explorer | CMS QualTech POC</title>
+<style>
+:root{font:16px system-ui;color:#132b36;background:#f2f6f6;line-height:1.5;--muted:#4c646e;--line:#d7e3e4;--teal:#005d56}
+*{box-sizing:border-box}body{margin:0}header{background:#102f3a;color:white;padding:1rem max(1.25rem,calc((100vw - 1120px)/2))}header strong{letter-spacing:.035em}main{max-width:1160px;margin:auto;padding:2.25rem 1.25rem}h1{font-size:clamp(2rem,5vw,3.4rem);line-height:1.08;margin:.4rem 0}h2{font-size:1.25rem;margin:0 0 .75rem}p{margin:.5rem 0}small,.muted{color:var(--muted)}.badge{display:inline-block;font-size:.875rem;font-weight:700;background:#ffedc5;color:#503808;padding:.24rem .65rem;border-radius:6px}.panel{background:white;border:1px solid var(--line);border-radius:12px;padding:1.25rem;margin-top:1.25rem}.filters,.metrics{display:grid;grid-template-columns:1.6fr 1fr 1fr;gap:1rem}label{display:grid;gap:.35rem;font-weight:650;font-size:.9rem}select,button{font:inherit;padding:.6rem .75rem;border:1px solid #849b9f;border-radius:6px;background:white;color:inherit;width:100%}button{width:auto;background:var(--teal);color:white;border-color:var(--teal);cursor:pointer;font-weight:700}button:disabled{opacity:.6;cursor:wait}:focus-visible{outline:3px solid #157fbe;outline-offset:3px}.metrics div{background:#e9f4f1;padding:.85rem 1rem;border-radius:8px}.metrics strong{display:block;font-size:1.65rem;color:#12453f}.table-wrap{overflow:auto}table{width:100%;border-collapse:collapse;text-align:left}th,td{padding:.72rem .6rem;border-bottom:1px solid var(--line);vertical-align:top}th{font-size:.875rem;background:#f2f6f6}td small{display:block}a{color:var(--teal)}pre{padding:1rem;background:#edf3f4;overflow:auto;border-radius:6px}summary{cursor:pointer;font-weight:650;color:var(--teal)}[hidden]{display:none}@media(max-width:680px){.filters,.metrics{grid-template-columns:1fr}main{padding-top:1.5rem}}
+</style>
+</head>
+<body>
+<header><strong>CMS QualTech</strong></header>
+<main>
+<span class="badge">Proof of concept · Synthetic data</span>
+<h1>Hospital Quality Explorer</h1>
+<p class="muted">Compare hospital quality results by region and hospital type.</p>
+<section class="panel" aria-labelledby="filters">
+<h2 id="filters">Comparison filters</h2>
+<div class="filters">
+<label>Quality measure<select id="measure">
+<option value="hrrp">Heart failure excess readmission ratio</option>
+<option value="hac">Total hospital-acquired condition score</option>
+</select></label>
+<label>Region<select id="region"><option value="">All regions</option><option selected>Region 1</option><option>Region 4</option></select></label>
+<label>Hospital type<select id="type"><option value="">All types</option><option selected>Acute care</option><option>Critical access</option></select></label>
+</div>
+</section>
+<p id="status" role="status"></p>
+<div id="comparison" hidden>
+<section class="panel" aria-labelledby="cohort">
+<h2 id="cohort"></h2>
+<div class="metrics" id="metrics"></div>
+<p class="muted">Lower values indicate better performance. The benchmark is the unweighted mean of reported values for the selected group and appears with at least two reports.</p>
+</section>
+<section class="panel" aria-labelledby="results">
+<h2 id="results">Hospital results</h2>
+<div class="table-wrap" tabindex="0" role="region" aria-label="Hospital results table">
+<table><thead><tr><th scope="col">Hospital</th><th scope="col">Region</th><th scope="col">Type</th><th scope="col">Measure value</th><th scope="col">Comparison</th></tr></thead><tbody id="rows"></tbody></table>
+</div>
+</section>
+<section class="panel" aria-labelledby="question">
+<h2 id="question">How does this group perform?</h2>
+<button id="answer-button" type="button" aria-controls="evidence" aria-expanded="false">Show cited answer</button>
+<div id="evidence" hidden>
+<p id="answer"></p>
+<p id="provenance"></p>
+<details><summary>View executed SQL and parameters</summary><pre id="sql"></pre></details>
+</div>
+</section>
+</div>
+</main>
+<script>
+const byId = id => document.getElementById(id);
+const format = value => value.toFixed(3);
+let requestNumber = 0;
+
+function render(data) {
+  const group = [byId('region').value || 'All regions', byId('type').value || 'All hospital types'].join(' · ');
+  const benchmark = data.reported >= 2 ? data.benchmark : null;
+  byId('cohort').textContent = group;
+  byId('metrics').replaceChildren(...[
+    [benchmark === null ? 'Unavailable' : format(benchmark), 'Group benchmark'],
+    [data.reported, 'Hospitals reporting'],
+    [data.hospitals - data.reported, 'Suppressed or unavailable']
+  ].map(([value, label]) => {
+    const card = document.createElement('div');
+    const amount = document.createElement('strong');
+    amount.textContent = value;
+    card.append(amount, label);
+    return card;
+  }));
+  byId('rows').replaceChildren(...data.results.map(result => {
+    const row = document.createElement('tr');
+    const status = result.value === null || benchmark === null ? '—' :
+      Math.abs(result.value - benchmark) < 0.0005 ? 'At benchmark' :
+      result.value < benchmark ? 'Better than benchmark' : 'Above benchmark';
+    for (const value of [result.name, result.region, result.hospital_type,
+      result.value === null ? (result.hospital_type === 'Critical access' ? 'Unavailable' : 'Suppressed') : format(result.value), status]) {
+      row.insertCell().textContent = value;
+    }
+    if (result.reason) {
+      const reason = document.createElement('small');
+      reason.textContent = result.reason;
+      row.cells[3].append(reason);
+    }
+    return row;
+  }));
+  byId('answer').textContent = benchmark === null
+    ? `A benchmark is unavailable for ${group}. ${data.reported} of ${data.hospitals} hospitals reported a value for the ${data.label.toLowerCase()}.`
+    : `The average for the ${data.label.toLowerCase()} is ${format(benchmark)} for ${group}. ${data.reported} of ${data.hospitals} hospitals contributed a reported value.`;
+  const source = document.createElement('a');
+  source.href = data.reference;
+  source.textContent = `CMS program reference · ${data.program}`;
+  byId('provenance').replaceChildren(`Source: ${data.release} · ${data.source_file}. `, source);
+  byId('sql').textContent = data.sql + '\n\nParameters: ' + JSON.stringify(data.parameters, null, 2) + '\n\nProgram CSV SHA-256: ' + data.checksum;
+}
+
+async function refresh() {
+  const request = ++requestNumber;
+  const query = new URLSearchParams(Object.fromEntries(['measure', 'region', 'type'].map(id => [id, byId(id).value])));
+  byId('comparison').hidden = true;
+  byId('evidence').hidden = true;
+  byId('answer-button').setAttribute('aria-expanded', 'false');
+  byId('answer-button').textContent = 'Show cited answer';
+  byId('status').textContent = 'Loading comparison…';
+  try {
+    const response = await fetch('/compare?' + query);
+    if (!response.ok) throw new Error('Comparison request failed');
+    const data = await response.json();
+    if (request !== requestNumber) return;
+    render(data);
+    byId('comparison').hidden = false;
+    byId('status').textContent = `${data.hospitals} hospitals · ${data.release}`;
+  } catch {
+    if (request === requestNumber) byId('status').textContent = 'The comparison could not load. Change a filter to retry.';
+  }
+}
+for (const id of ['measure', 'region', 'type']) byId(id).addEventListener('change', refresh);
+byId('answer-button').addEventListener('click', event => {
+  const show = byId('evidence').hidden;
+  byId('evidence').hidden = !show;
+  event.currentTarget.setAttribute('aria-expanded', String(show));
+  event.currentTarget.textContent = show ? 'Hide cited answer' : 'Show cited answer';
+});
+refresh();
+</script>
+</body>
+</html>
