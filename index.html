@@ -7,6 +7,54 @@
 <style>
 :root{font:16px system-ui;color:#132b36;background:#f2f6f6;line-height:1.5;--muted:#4c646e;--line:#d7e3e4;--teal:#005d56}
 *{box-sizing:border-box}body{margin:0}header{background:#102f3a;color:white;padding:1rem max(1.25rem,calc((100vw - 1120px)/2))}header strong{letter-spacing:.035em}main{max-width:1160px;margin:auto;padding:2.25rem 1.25rem}h1{font-size:clamp(2rem,5vw,3.4rem);line-height:1.08;margin:.4rem 0}h2{font-size:1.25rem;margin:0 0 .75rem}p{margin:.5rem 0}small,.muted{color:var(--muted)}.badge{display:inline-block;font-size:.875rem;font-weight:700;background:#ffedc5;color:#503808;padding:.24rem .65rem;border-radius:6px}.panel{background:white;border:1px solid var(--line);border-radius:12px;padding:1.25rem;margin-top:1.25rem}.filters,.metrics{display:grid;grid-template-columns:1.6fr 1fr 1fr;gap:1rem}label{display:grid;gap:.35rem;font-weight:650;font-size:.9rem}select,button{font:inherit;padding:.6rem .75rem;border:1px solid #849b9f;border-radius:6px;background:white;color:inherit;width:100%}button{width:auto;background:var(--teal);color:white;border-color:var(--teal);cursor:pointer;font-weight:700}button:disabled{opacity:.6;cursor:wait}:focus-visible{outline:3px solid #157fbe;outline-offset:3px}.metrics div{background:#e9f4f1;padding:.85rem 1rem;border-radius:8px}.metrics strong{display:block;font-size:1.65rem;color:#12453f}.table-wrap{overflow:auto}table{width:100%;border-collapse:collapse;text-align:left}th,td{padding:.72rem .6rem;border-bottom:1px solid var(--line);vertical-align:top}th{font-size:.875rem;background:#f2f6f6}td small{display:block}a{color:var(--teal)}pre{padding:1rem;background:#edf3f4;overflow:auto;border-radius:6px}summary{cursor:pointer;font-weight:650;color:var(--teal)}[hidden]{display:none}@media(max-width:680px){.filters,.metrics{grid-template-columns:1fr}main{padding-top:1.5rem}}
+.chart-scroll { overflow-x: auto; }
+.benchmark-chart {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(5rem, 1fr);
+  margin: 1rem 0 0;
+  padding: 0 0 .5rem;
+  list-style: none;
+}
+.chart-region-button {
+  display: block;
+  width: 100%;
+  padding: .4rem .15rem;
+  background: white;
+  border: 2px solid transparent;
+  color: inherit;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.chart-region-button:hover, .chart-region-button[aria-pressed="true"] {
+  border-color: var(--teal);
+  background: #e9f4f1;
+}
+.chart-region-button:focus-visible { outline-offset: -2px; }
+.chart-region-button .bar-track { display: block; }
+.chart-region-button .bar-track[hidden] { display: none; }
+.chart-value, .chart-region, .chart-count { display: block; white-space: nowrap; }
+.chart-value, .chart-region { font-size: .875rem; font-weight: 700; }
+.chart-count { font-size: .8125rem; color: var(--muted); }
+.bar-track {
+  position: relative;
+  height: 8rem;
+  margin: .5rem 0;
+  background: #f4f8f8;
+}
+.bar-track::before {
+  content: "";
+  position: absolute;
+  inset: var(--zero) 0 auto;
+  border-top: 1px solid #526e72;
+}
+.benchmark-bar {
+  position: absolute;
+  inset-inline: 30%;
+  border-radius: 3px;
+  background: var(--teal);
+}
+.chart-scale { font-size: .875rem; }
 </style>
 </head>
 <body>
@@ -22,12 +70,21 @@
 <option value="hrrp">Heart failure excess readmission ratio</option>
 <option value="hac">Total hospital-acquired condition score</option>
 </select></label>
-<label>Region<select id="region"><option value="">All regions</option><option selected>Region 1</option><option>Region 4</option></select></label>
+<label>Region<select id="region"><option value="">All regions</option></select></label>
 <label>Hospital type<select id="type"><option value="">All types</option><option selected>Acute care</option><option>Critical access</option></select></label>
 </div>
 </section>
 <p id="status" role="status"></p>
 <div id="comparison" hidden>
+<section class="panel" aria-labelledby="regional-title">
+<h2 id="regional-title">Benchmarks by region</h2>
+<p id="chart-context"></p>
+<p class="muted">Lower values indicate better performance. Each benchmark averages reported scores and requires at least two reports. Select a region to filter the hospital table.</p>
+<div class="chart-scroll" tabindex="0" role="region" aria-label="Regional benchmark chart">
+<ul class="benchmark-chart" id="regional-chart"></ul>
+</div>
+<p class="muted chart-scale" id="chart-scale"></p>
+</section>
 <section class="panel" aria-labelledby="cohort">
 <h2 id="cohort"></h2>
 <div class="metrics" id="metrics"></div>
@@ -55,7 +112,57 @@ const byId = id => document.getElementById(id);
 const format = value => value.toFixed(3);
 let requestNumber = 0;
 
+function renderRegionalChart(data) {
+  const chart = byId('regional-chart');
+  const values = data.regional_benchmarks.map(row => row.benchmark).filter(value => value !== null);
+  const minimum = Math.min(0, ...values);
+  const maximum = Math.max(0, ...values);
+  const range = maximum - minimum || 1;
+  const position = value => 6 + 88 * (maximum - value) / range;
+  const zero = position(0);
+  chart.style.setProperty('--zero', `${zero}%`);
+  const type = byId('type').value || 'All hospital types';
+  byId('chart-context').textContent = `${data.label} · ${type}`;
+  byId('chart-scale').textContent = values.length
+    ? `Shared scale ${format(minimum)} to ${format(maximum)}. The horizontal line marks zero.`
+    : 'No region has enough reported scores to show a benchmark.';
+  chart.replaceChildren(...data.regional_benchmarks.map(row => {
+    const item = document.createElement('li');
+    const value = document.createElement('span');
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'chart-region-button';
+    button.dataset.region = row.region;
+    button.setAttribute('aria-pressed', String(byId('region').value === row.region));
+    button.setAttribute('aria-label', `Filter hospital table to ${row.region}. Benchmark ${row.benchmark === null ? 'unavailable' : format(row.benchmark)}. ${row.reported} of ${row.hospitals} hospitals reporting.`);
+    const track = document.createElement('span');
+    const region = document.createElement('span');
+    const count = document.createElement('span');
+    value.className = 'chart-value';
+    value.textContent = row.benchmark === null ? 'Unavailable' : format(row.benchmark);
+    track.className = 'bar-track';
+    track.hidden = !values.length;
+    track.setAttribute('aria-hidden', 'true');
+    if (row.benchmark !== null) {
+      const bar = document.createElement('span');
+      const end = position(row.benchmark);
+      bar.className = 'benchmark-bar';
+      bar.style.top = `${Math.min(zero, end)}%`;
+      bar.style.height = `${Math.abs(end - zero)}%`;
+      track.append(bar);
+    }
+    region.className = 'chart-region';
+    region.textContent = row.region;
+    count.className = 'chart-count';
+    count.textContent = `${row.reported}/${row.hospitals} reporting`;
+    button.append(value, track, region, count);
+    item.append(button);
+    return item;
+  }));
+}
+
 function render(data) {
+  renderRegionalChart(data);
   const group = [byId('region').value || 'All regions', byId('type').value || 'All hospital types'].join(' · ');
   const benchmark = data.reported >= 2 ? data.benchmark : null;
   byId('cohort').textContent = group;
@@ -96,7 +203,7 @@ function render(data) {
   byId('sql').textContent = data.sql + '\n\nParameters: ' + JSON.stringify(data.parameters, null, 2) + '\n\nProgram CSV SHA-256: ' + data.checksum;
 }
 
-async function refresh() {
+async function refresh(chartSelection) {
   const request = ++requestNumber;
   const query = new URLSearchParams(Object.fromEntries(['measure', 'region', 'type'].map(id => [id, byId(id).value])));
   byId('comparison').hidden = true;
@@ -111,19 +218,44 @@ async function refresh() {
     if (request !== requestNumber) return;
     render(data);
     byId('comparison').hidden = false;
+    if (chartSelection && document.activeElement === document.body) {
+      byId('regional-chart').querySelector('[aria-pressed="true"]')?.focus({preventScroll: true});
+    }
     byId('status').textContent = `${data.hospitals} hospitals · ${data.release}`;
   } catch {
     if (request === requestNumber) byId('status').textContent = 'The comparison could not load. Change a filter to retry.';
   }
 }
-for (const id of ['measure', 'region', 'type']) byId(id).addEventListener('change', refresh);
+for (const id of ['measure', 'region', 'type']) {
+  byId(id).addEventListener('change', () => refresh(false));
+}
+byId('regional-chart').addEventListener('click', event => {
+  const button = event.target.closest('button[data-region]');
+  if (!button || button.dataset.region === byId('region').value) return;
+  byId('region').value = button.dataset.region;
+  refresh(true);
+});
 byId('answer-button').addEventListener('click', event => {
   const show = byId('evidence').hidden;
   byId('evidence').hidden = !show;
   event.currentTarget.setAttribute('aria-expanded', String(show));
   event.currentTarget.textContent = show ? 'Hide cited answer' : 'Show cited answer';
 });
-refresh();
+async function loadRegions() {
+  const select = byId('region');
+  try {
+    const response = await fetch('/regions');
+    if (!response.ok) throw new Error('Region request failed');
+    for (const region of await response.json()) select.add(new Option(region, region));
+    if (Array.from(select.options).some(option => option.value === 'Region 1')) {
+      select.value = 'Region 1';
+    }
+    await refresh();
+  } catch {
+    byId('status').textContent = 'Regions could not load. Reload the dashboard to retry.';
+  }
+}
+loadRegions();
 </script>
 </body>
 </html>

@@ -6,6 +6,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
+from fixtures import REGIONS
 from pipeline import DATABASE, ingest, generate
 MEASURES = {
     "hrrp": ("Heart failure excess readmission ratio", "Hospital Readmissions Reduction Program",
@@ -19,6 +20,20 @@ FROM results
 WHERE measure = :measure
   AND (:region = '' OR region = :region)
   AND (:hospital_type = '' OR hospital_type = :hospital_type)"""
+REGIONAL_BENCHMARKS = """
+WITH benchmarks AS (
+    SELECT region, COUNT(*) AS hospitals, COUNT(value) AS reported,
+           CASE WHEN COUNT(value) >= 2 THEN AVG(value) END AS benchmark
+    FROM results
+    WHERE measure = :measure
+      AND (:hospital_type = '' OR hospital_type = :hospital_type)
+    GROUP BY region
+)
+SELECT regions.region, COALESCE(hospitals, 0) AS hospitals,
+       COALESCE(reported, 0) AS reported, benchmark
+FROM (SELECT DISTINCT region FROM hospital) AS regions
+LEFT JOIN benchmarks USING (region)
+"""
 DETAILS = """
 SELECT name, region, hospital_type, value, reason
 FROM results
@@ -27,6 +42,7 @@ WHERE measure = :measure
   AND (:hospital_type = '' OR hospital_type = :hospital_type)
 ORDER BY value IS NULL, value, name
 """
+
 def comparison(measure, region, hospital_type):
     params = dict(measure=measure, region=region, hospital_type=hospital_type)
     with closing(sqlite3.connect(DATABASE.as_uri() + "?mode=ro", uri=True)) as database:
@@ -37,10 +53,12 @@ def comparison(measure, region, hospital_type):
         ).fetchone()
         summary = dict(database.execute(QUERY, params).fetchone())
         results = [dict(row) for row in database.execute(DETAILS, params)]
+        by_region = {row["region"]: dict(row) for row in database.execute(REGIONAL_BENCHMARKS, params)}
+        regional_benchmarks = [by_region[region] for region in REGIONS if region in by_region]
     label, program, source = MEASURES[measure]
     return dict(summary, results=results, label=label, program=program, reference=source,
                 sql=QUERY, parameters=params, release=release["release_id"], checksum=release["checksum"],
-                source_file=release["filename"])
+                source_file=release["filename"], regional_benchmarks=regional_benchmarks)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -48,13 +66,18 @@ class Handler(BaseHTTPRequestHandler):
         url = urlsplit(self.path)
         if url.path == "/":
             return self.respond("text/html", Path(__file__).with_name("index.html").read_bytes())
+        if url.path == "/regions":
+            with closing(sqlite3.connect(DATABASE.as_uri() + "?mode=ro", uri=True)) as database:
+                available = {region for (region,) in database.execute("SELECT DISTINCT region FROM hospital")}
+            regions = [region for region in REGIONS if region in available]
+            return self.respond("application/json", json.dumps(regions).encode())
         if url.path != "/compare":
             return self.send_error(404)
         values = parse_qs(url.query)
         measure = values.get("measure", ["hrrp"])[0]
         region = values.get("region", [""])[0]
         hospital_type = values.get("type", [""])[0]
-        if measure not in MEASURES or region not in ("", "Region 1", "Region 4") or hospital_type not in (
+        if measure not in MEASURES or region not in ("", *REGIONS) or hospital_type not in (
             "", "Acute care", "Critical access"
         ):
             return self.send_error(400, "Unsupported comparison filter")

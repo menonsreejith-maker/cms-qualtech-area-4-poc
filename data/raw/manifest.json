@@ -1,0 +1,18 @@
+{
+  "release_id": "Synthetic demo release 2026-02",
+  "synthetic": true,
+  "sources": {
+    "hospitals.csv": {
+      "row_count": 127,
+      "sha256": "5b63056b6bc501e3d4fce63f49ddd569a679f1021bd328ee5f6bd4fe1157d40f"
+    },
+    "hrrp.csv": {
+      "row_count": 127,
+      "sha256": "b68c5bacd7d65faf8f4d4534c861f89d8141b097d27f5b48af44c8286b827541"
+    },
+    "hac.csv": {
+      "row_count": 127,
+      "sha256": "4af2f919d08d763243731051c1c8560f7b88e457afde5315136339ab3c25ce1e"
+    }
+  }
+}

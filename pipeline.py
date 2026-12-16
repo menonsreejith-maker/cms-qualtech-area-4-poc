@@ -11,12 +11,12 @@ from contextlib import closing
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from fixtures import HOSPITALS
+from fixtures import HOSPITALS, REGIONS
 
 DATA = Path(__file__).resolve().parent / "data"
 RAW = DATA / "raw"
 DATABASE = DATA / "quality.sqlite3"
-RELEASE = "Synthetic demo release 2026-01"
+RELEASE = "Synthetic demo release 2026-02"
 HOSPITAL_COLUMNS = ("facility_id", "name", "region", "hospital_type")
 PROGRAM_COLUMNS = {
     "hrrp.csv": ("facility_id", "excess_readmission_ratio", "footnote"),
@@ -84,7 +84,7 @@ def ingest(raw=RAW, destination=DATABASE):
         raise ValueError("A synthetic release ID is required")
     hospitals = read_source(raw, "hospitals.csv", manifest)
     for _, name, region, kind in hospitals:
-        if not name.strip() or region not in ("Region 1", "Region 4") or kind not in ("Acute care", "Critical access"):
+        if not name.strip() or region not in REGIONS or kind not in ("Acute care", "Critical access"):
             raise ValueError("Invalid hospital name, region, or type")
     hospital_ids = {row[0] for row in hospitals}
     destination.parent.mkdir(parents=True, exist_ok=True)
